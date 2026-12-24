@@ -1,20 +1,60 @@
+use std::env;
+use std::path::PathBuf;
 use std::process::Command;
 
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const REPO: &str = "speed43347/VymiOS";
+pub const MANIFEST_URL: &str =
+    "https://github.com/speed43347/VymiOS/releases/latest/download/YumiUpdate.json";
+
+fn detect_install_dir() -> PathBuf {
+    let exe_dir = env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+        .unwrap_or_else(|| env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    if exe_dir.ends_with("release") || exe_dir.ends_with("debug") {
+        if let Some(p) = exe_dir.parent().and_then(|d| d.parent()) {
+            return p.to_path_buf();
+        }
+    }
+    exe_dir
+}
 
 pub fn check_for_updates() {
+    let install_dir = detect_install_dir();
     println!("\n  Текущая версия: v{}", CURRENT_VERSION);
-    println!("  Проверка обновлений в github.com/{} ...", REPO);
+    println!("  Загрузка манифеста YumiUpdate.json ...");
 
     let ps = format!(
         r#"$ErrorActionPreference='Stop';
-$rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/{repo}/releases/latest' -Headers @{{'User-Agent'='VymiOS'}};
-$tag = ($rel.tag_name -replace '^v','');
-Write-Output "LATEST:$tag";
-$asset = $rel.assets | Where-Object {{ $_.name -eq 'VymiSetup.exe' -or $_.name -eq 'VymiOS.exe' }} | Select-Object -First 1;
-if ($asset) {{ Write-Output "ASSET:$($asset.name)|$($asset.browser_download_url)" }}"#,
-        repo = REPO
+$m = Invoke-RestMethod -Uri '{url}' -Headers @{{'User-Agent'='VymiOS'}};
+$ver = ($m.version -replace '^v','');
+if ($ver -eq '{cur}') {{
+  Write-Output "UP_TO_DATE:$ver";
+  exit 0;
+}}
+Write-Output "NEW:$ver|$($m.notes)";
+$dir = '{dir}';
+foreach ($f in $m.files) {{
+  $dest = Join-Path $dir $f.dest;
+  $parent = Split-Path -Parent $dest;
+  if (-not (Test-Path $parent)) {{ New-Item -ItemType Directory -Force -Path $parent | Out-Null }}
+  $tmp = Join-Path $env:TEMP ("yumi_upd_" + $f.name);
+  Invoke-WebRequest -Uri $f.url -OutFile $tmp -Headers @{{'User-Agent'='VymiOS'}};
+  try {{
+    Copy-Item -Path $tmp -Destination $dest -Force -ErrorAction Stop;
+    Write-Output "UPDATED:$($f.dest)";
+  }} catch {{
+    $bat = Join-Path $env:TEMP 'yumi_swap.cmd';
+    $swap = "@echo off`r`ntimeout /t 2 /nobreak >nul`r`ncopy /y `"$tmp`" `"$dest`" >nul`r`ndel /q `"$tmp`"`r`n";
+    [System.IO.File]::WriteAllText($bat, $swap, [System.Text.Encoding]::ASCII);
+    Start-Process cmd.exe -ArgumentList "/c `"$bat`"" -WindowStyle Hidden;
+    Write-Output "QUEUED:$($f.dest)";
+  }}
+}}"#,
+        url = MANIFEST_URL,
+        cur = CURRENT_VERSION,
+        dir = install_dir.to_string_lossy().replace('\'', "''")
     );
 
     let out = Command::new("powershell")
@@ -22,60 +62,28 @@ if ($asset) {{ Write-Output "ASSET:$($asset.name)|$($asset.browser_download_url)
         .output();
 
     let Ok(o) = out else {
-        println!("  ✗ Не удалось запустить проверку обновлений.\n");
+        println!("  ✗ Не удалось запустить проверку YumiUpdate.json.\n");
         return;
     };
 
     if !o.status.success() {
-        println!("  ℹ Релизы в github.com/{} пока не опубликованы или нет сети.\n", REPO);
+        let err = String::from_utf8_lossy(&o.stderr);
+        println!("  ℹ Не удалось получить YumiUpdate.json: {}\n", err.lines().next().unwrap_or("нет сети"));
         return;
     }
 
     let text = String::from_utf8_lossy(&o.stdout);
-    let mut latest = String::new();
-    let mut asset_name = String::new();
-    let mut asset_url = String::new();
-
     for line in text.lines() {
-        if let Some(t) = line.strip_prefix("LATEST:") {
-            latest = t.trim().to_string();
-        } else if let Some(a) = line.strip_prefix("ASSET:") {
-            if let Some((n, u)) = a.split_once('|') {
-                asset_name = n.trim().to_string();
-                asset_url = u.trim().to_string();
-            }
+        if let Some(v) = line.strip_prefix("UP_TO_DATE:") {
+            println!("  ✓ У вас установлена последняя версия (v{}).\n", v.trim());
+        } else if let Some(rest) = line.strip_prefix("NEW:") {
+            let (v, notes) = rest.split_once('|').unwrap_or((rest, ""));
+            println!("  → Найдено обновление: v{} ({})", v.trim(), notes.trim());
+        } else if let Some(p) = line.strip_prefix("UPDATED:") {
+            println!("  ✓ Обновлён файл: {}", p.trim());
+        } else if let Some(p) = line.strip_prefix("QUEUED:") {
+            println!("  ↻ Файл занят, обновится после выхода: {}", p.trim());
         }
     }
-
-    if latest.is_empty() {
-        println!("  ℹ Не найдено опубликованных релизов.\n");
-        return;
-    }
-
-    if latest == CURRENT_VERSION {
-        println!("  ✓ У вас установлена последняя версия (v{}).\n", CURRENT_VERSION);
-        return;
-    }
-
-    println!("  → Доступна новая версия: v{} (у вас v{})", latest, CURRENT_VERSION);
-    if !asset_url.is_empty() {
-        let dl_ps = format!(
-            r#"$out = Join-Path $env:TEMP '{name}'; Invoke-WebRequest -Uri '{url}' -OutFile $out -Headers @{{'User-Agent'='VymiOS'}}; Write-Output $out"#,
-            name = asset_name,
-            url = asset_url
-        );
-        println!("  → Скачивание {} ...", asset_name);
-        match Command::new("powershell")
-            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &dl_ps])
-            .output()
-        {
-            Ok(d) if d.status.success() => {
-                let path = String::from_utf8_lossy(&d.stdout).trim().to_string();
-                println!("  ✓ Скачано: {}\n", path);
-            }
-            _ => println!("  ✗ Ошибка скачивания. Ссылка: {}\n", asset_url),
-        }
-    } else {
-        println!("  → Страница релиза: https://github.com/{}/releases/latest\n", REPO);
-    }
+    println!();
 }
