@@ -25,9 +25,11 @@ static const int WIN_W = 640;
 static const int WIN_H = 128;
 static const int HOTKEY_ID = 777;
 static const int EDIT_ID = 101;
+static const int MIC_ID = 102;
 
 static HWND g_hwnd = nullptr;
 static HWND g_edit = nullptr;
+static HWND g_micBtn = nullptr;
 static HFONT g_font = nullptr;
 static HFONT g_fontSmall = nullptr;
 static HBRUSH g_bgBrush = nullptr;
@@ -202,6 +204,72 @@ static void ToggleOverlay() {
     }
 }
 
+static DWORD WINAPI MicThread(LPVOID) {
+    std::wstring outFile = L"V:\\tmp\\jarvis_mic.txt";
+    std::wstring ps =
+        L"Add-Type -AssemblyName System.Speech;"
+        L"$rec = New-Object System.Speech.Recognition.SpeechRecognitionEngine;"
+        L"$rec.LoadGrammar((New-Object System.Speech.Recognition.DictationGrammar));"
+        L"$rec.SetInputToDefaultAudioDevice();"
+        L"$r = $rec.Recognize([TimeSpan]::FromSeconds(7));"
+        L"$t = if ($r) { $r.Text } else { '' };"
+        L"[System.IO.File]::WriteAllText('" + outFile + L"', $t, [System.Text.Encoding]::UTF8);"
+        L"$rec.Dispose()";
+
+    STARTUPINFOW si = {}; si.cb = sizeof(si); si.dwFlags = STARTF_USESHOWWINDOW; si.wShowWindow = SW_HIDE;
+    PROCESS_INFORMATION pi = {};
+    std::wstring cmd = L"powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \"" + ps + L"\"";
+    std::wstring recognized;
+    if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+        WaitForSingleObject(pi.hProcess, 12000);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        HANDLE h = CreateFileW(outFile.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+        if (h != INVALID_HANDLE_VALUE) {
+            char buf[1024] = {};
+            DWORD rd = 0;
+            ReadFile(h, buf, 1023, &rd, nullptr);
+            CloseHandle(h);
+            int len = MultiByteToWideChar(CP_UTF8, 0, buf, (int)rd, nullptr, 0);
+            if (len > 0) {
+                std::wstring w(len, L'\0');
+                MultiByteToWideChar(CP_UTF8, 0, buf, (int)rd, w.data(), len);
+                while (!w.empty() && (w.back() == L'\r' || w.back() == L'\n' || w.back() == L' ')) w.pop_back();
+                recognized = w;
+            }
+        }
+    }
+
+    if (recognized.empty()) {
+        g_reply = L"Не расслышал — проверь микрофон и попробуй ещё раз.";
+        g_busy = false;
+        InvalidateRect(g_hwnd, nullptr, FALSE);
+        return 0;
+    }
+
+    SetWindowTextW(g_edit, recognized.c_str());
+    if (TryFastLocal(recognized)) {
+        SetWindowTextW(g_edit, L"");
+        g_busy = false;
+        InvalidateRect(g_hwnd, nullptr, FALSE);
+        return 0;
+    }
+
+    g_reply = L"Голос: «" + recognized + L"» — отправка в Gemini...";
+    InvalidateRect(g_hwnd, nullptr, FALSE);
+    CreateThread(nullptr, 0, QueryThread, new QueryArgs{ recognized }, 0, nullptr);
+    SetWindowTextW(g_edit, L"");
+    return 0;
+}
+
+static void StartMic() {
+    if (g_busy) return;
+    g_busy = true;
+    g_reply = L"🎤 Слушаю микрофон (до 7 сек)...";
+    InvalidateRect(g_hwnd, nullptr, FALSE);
+    CreateThread(nullptr, 0, MicThread, nullptr, 0, nullptr);
+}
+
 static LRESULT CALLBACK EditProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR) {
     if (msg == WM_KEYDOWN) {
         if (wp == VK_RETURN) {
@@ -225,12 +293,18 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         g_fontSmall = CreateFontW(-13, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
             OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
         g_edit = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
-            24, 22, WIN_W - 48, 34, hwnd, (HMENU)EDIT_ID, nullptr, nullptr);
+            24, 22, WIN_W - 104, 34, hwnd, (HMENU)(INT_PTR)EDIT_ID, nullptr, nullptr);
         SendMessageW(g_edit, WM_SETFONT, (WPARAM)g_font, TRUE);
-        SendMessageW(g_edit, 0x1501 /*EM_SETCUEBANNER*/, TRUE, (LPARAM)L"Спроси JARVIS или введи команду...");
+        SendMessageW(g_edit, 0x1501 /*EM_SETCUEBANNER*/, TRUE, (LPARAM)L"Спроси JARVIS или нажми 🎤...");
         SetWindowSubclass(g_edit, EditProc, 1, 0);
+        g_micBtn = CreateWindowExW(0, L"BUTTON", L"🎤", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+            WIN_W - 68, 20, 44, 36, hwnd, (HMENU)(INT_PTR)MIC_ID, nullptr, nullptr);
+        SendMessageW(g_micBtn, WM_SETFONT, (WPARAM)g_font, TRUE);
         return 0;
     }
+    case WM_COMMAND:
+        if (LOWORD(wp) == MIC_ID) StartMic();
+        return 0;
     case WM_CTLCOLOREDIT: {
         HDC hdc = (HDC)wp;
         SetTextColor(hdc, RGB(244, 244, 245));
