@@ -110,6 +110,24 @@ static void RefreshUI() {
     if (g_hwnd) PostMessageW(g_hwnd, WM_REFRESH_UI, 0, 0);
 }
 
+static void SpeakText(const std::wstring& text) {
+    if (text.empty()) return;
+    std::wstring esc = text;
+    for (size_t pos = 0; (pos = esc.find(L"'", pos)) != std::wstring::npos; pos += 2)
+        esc.replace(pos, 1, L"''");
+    std::wstring ps =
+        L"Add-Type -AssemblyName System.Speech;"
+        L"$s=New-Object System.Speech.Synthesis.SpeechSynthesizer;"
+        L"$s.Rate=1;$s.Speak('" + esc + L"');$s.Dispose()";
+    STARTUPINFOW si = {}; si.cb = sizeof(si); si.dwFlags = STARTF_USESHOWWINDOW; si.wShowWindow = SW_HIDE;
+    PROCESS_INFORMATION pi = {};
+    std::wstring cmd = L"powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \"" + ps + L"\"";
+    if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+}
+
 static bool TryFastLocal(const std::wstring& raw) {
     std::wstring low = raw;
     for (auto& ch : low) ch = (wchar_t)towlower(ch);
@@ -227,6 +245,7 @@ static DWORD WINAPI QueryThread(LPVOID param) {
     if (RunPS(ps, 18000)) {
         std::wstring ans = ReadUtf8File(outFile);
         g_reply = ans.empty() ? L"Пустой ответ от Gemini." : ans;
+        if (!ans.empty()) SpeakText(ans);
     } else {
         g_reply = L"Ошибка запроса к Gemini API (проверь ключ или сеть).";
     }
@@ -280,6 +299,7 @@ static void SubmitQuery() {
     SetWindowTextW(g_edit, L"");
 
     if (TryFastLocal(q)) {
+        SpeakText(g_reply);
         RefreshUI();
         return;
     }
