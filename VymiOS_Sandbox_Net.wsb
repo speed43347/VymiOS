@@ -1,0 +1,20 @@
+<Configuration>
+  <VGpu>Default</VGpu>
+  <Networking>Enable</Networking>
+  <MappedFolders>
+    <MappedFolder>
+      <HostFolder>D:\Остальное\VumiOS\vumi_space</HostFolder>
+      <SandboxFolder>C:\Users\WDAGUtilityAccount\Desktop\VymiOS</SandboxFolder>
+      <ReadOnly>true</ReadOnly>
+    </MappedFolders>
+  </MappedFolders>
+  <LogonCommand>
+    <Command>explorer.exe C:\Users\WDAGUtilityAccount\Desktop\VymiOS</Command>
+  </LogonCommand>
+  <AudioInput>Disable</AudioInput>
+  <VideoInput>Disable</VideoInput>
+  <ProtectedClient>Enable</ProtectedClient>
+  <PrinterRedirection>Disable</PrinterRedirection>
+  <ClipboardRedirection>Disable</ClipboardRedirection>
+  <MemoryInMB>4096</MemoryInMB>
+</Configuration>

@@ -1,0 +1,6 @@
+/target/
+/vumi_space/
+*.obj
+*.res
+*.pdb
+*.bak

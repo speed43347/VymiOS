@@ -1,0 +1,27 @@
+<svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <!-- Balanced monochrome OS gradient: visible on both dark terminals and light backgrounds -->
+    <linearGradient id="osMono" gradientUnits="userSpaceOnUse" x1="445" y1="101" x2="273" y2="410.6">
+      <stop offset="0.00" stop-color="#F4F4F5"/>
+      <stop offset="0.38" stop-color="#A1A1AA"/>
+      <stop offset="0.72" stop-color="#52525B"/>
+      <stop offset="1.00" stop-color="#27272A"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Left V: crisp bright white-silver, exact original geometry -->
+  <path
+    d="M42.00 101.00Q28 101 34.80 113.24L193.20 398.36Q200 410.6 206.80 398.36L365.20 113.24Q372 101 358.00 101.00L305.73 101.00Q291.733 101 285.14 113.35L206.59 260.65Q200 273 193.41 260.65L114.86 113.35Q108.267 101 94.27 101.00Z"
+    fill="#F4F4F5"
+  />
+
+  <!-- Right wing: minimal two-segment OS mark with tuned contrast gradient -->
+  <path
+    d="M401.33 107.12Q404.73 101 411.73 101.00L478.00 101.00Q485 101 481.60 107.12L363.20 320.20Q359.80 326.32 352.80 326.32L286.55 326.32Q279.55 326.32 282.95 320.20Z"
+    fill="url(#osMono)"
+  />
+  <path
+    d="M266.20 356.80Q269.60 350.68 276.60 350.68L342.85 350.68Q349.85 350.68 346.45 356.80L316.40 404.48Q313 410.6 306.00 410.60L239.76 410.60Q232.76 410.6 236.16 404.48Z"
+    fill="url(#osMono)"
+  />
+</svg>

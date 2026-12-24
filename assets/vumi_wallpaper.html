@@ -1,0 +1,109 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    width: 1920px; height: 1080px; overflow: hidden;
+    background: #141518;
+    font-family: "Segoe UI", system-ui, sans-serif;
+  }
+  .canvas {
+    position: relative; width: 1920px; height: 1080px;
+    background:
+      radial-gradient(ellipse 900px 620px at 72% 52%, rgba(255,255,255,0.08), transparent 68%),
+      radial-gradient(ellipse 720px 540px at 26% 50%, rgba(212,212,216,0.10), transparent 65%),
+      linear-gradient(145deg, #1b1d21 0%, #121316 48%, #0b0c0e 100%);
+  }
+  /* Subtle Windows 11-inspired monochrome layered bloom ribbons on the right */
+  .ribbon {
+    position: absolute; inset: 0; pointer-events: none;
+  }
+  /* Top minimalist VUMI header */
+  .top-brand {
+    position: absolute; top: 56px; left: 50%; transform: translateX(-50%);
+    display: flex; align-items: center; gap: 18px;
+    color: rgba(244, 244, 245, 0.88);
+    font-size: 24px; font-weight: 600; letter-spacing: 12px;
+    text-transform: uppercase;
+  }
+  .top-brand .dot {
+    width: 6px; height: 6px; border-radius: 50%;
+    background: rgba(212, 212, 216, 0.65);
+  }
+  /* Middle-left V/ emblem */
+  .emblem-left {
+    position: absolute;
+    left: 170px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 340px;
+    height: 340px;
+  }
+  .emblem-caption {
+    position: absolute;
+    left: 176px;
+    top: calc(50% + 185px);
+    color: rgba(161, 161, 170, 0.65);
+    font-size: 16px;
+    letter-spacing: 5px;
+    text-transform: uppercase;
+  }
+</style>
+</head>
+<body>
+  <div class="canvas">
+    <!-- Soft Win11-style gray layered petals/folds -->
+    <svg class="ribbon" viewBox="0 0 1920 1080" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <linearGradient id="p1" x1="900" y1="120" x2="1780" y2="960" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#3f3f46" stop-opacity="0.52"/>
+          <stop offset="55%" stop-color="#27272a" stop-opacity="0.28"/>
+          <stop offset="100%" stop-color="#09090b" stop-opacity="0"/>
+        </linearGradient>
+        <linearGradient id="p2" x1="1100" y1="60" x2="1680" y2="900" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#71717a" stop-opacity="0.34"/>
+          <stop offset="50%" stop-color="#3f3f46" stop-opacity="0.20"/>
+          <stop offset="100%" stop-color="#18181b" stop-opacity="0"/>
+        </linearGradient>
+        <linearGradient id="p3" x1="1020" y1="220" x2="1880" y2="860" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#a1a1aa" stop-opacity="0.18"/>
+          <stop offset="100%" stop-color="#18181b" stop-opacity="0"/>
+        </linearGradient>
+        <filter id="soft" x="-20%" y="-20%" width="140%" height="140%">
+          <feGaussianBlur stdDeviation="24"/>
+        </filter>
+      </defs>
+      <g filter="url(#soft)">
+        <path d="M980 1080 C940 620, 1260 220, 1920 120 L1920 1080 Z" fill="url(#p1)"/>
+        <path d="M1140 1080 C1120 660, 1380 340, 1920 260 L1920 1080 Z" fill="url(#p2)"/>
+        <path d="M1280 960 C1240 580, 1460 320, 1840 180 C1680 460, 1520 760, 1280 960 Z" fill="url(#p3)"/>
+      </g>
+    </svg>
+
+    <!-- Top centered VUMI branding -->
+    <div class="top-brand">
+      <span>VUMI</span>
+      <span class="dot"></span>
+      <span>OS</span>
+    </div>
+
+    <!-- Middle-left V/ emblem (exact monochrome logo) -->
+    <svg class="emblem-left" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <linearGradient id="osMono" gradientUnits="userSpaceOnUse" x1="445" y1="101" x2="273" y2="410.6">
+          <stop offset="0.00" stop-color="#F4F4F5"/>
+          <stop offset="0.38" stop-color="#A1A1AA"/>
+          <stop offset="0.72" stop-color="#52525B"/>
+          <stop offset="1.00" stop-color="#27272A"/>
+        </linearGradient>
+      </defs>
+      <path d="M42.00 101.00Q28 101 34.80 113.24L193.20 398.36Q200 410.6 206.80 398.36L365.20 113.24Q372 101 358.00 101.00L305.73 101.00Q291.733 101 285.14 113.35L206.59 260.65Q200 273 193.41 260.65L114.86 113.35Q108.267 101 94.27 101.00Z" fill="#F4F4F5"/>
+      <path d="M401.33 107.12Q404.73 101 411.73 101.00L478.00 101.00Q485 101 481.60 107.12L363.20 320.20Q359.80 326.32 352.80 326.32L286.55 326.32Q279.55 326.32 282.95 320.20Z" fill="url(#osMono)"/>
+      <path d="M266.20 356.80Q269.60 350.68 276.60 350.68L342.85 350.68Q349.85 350.68 346.45 356.80L316.40 404.48Q313 410.6 306.00 410.60L239.76 410.60Q232.76 410.6 236.16 404.48Z" fill="url(#osMono)"/>
+    </svg>
+    <div class="emblem-caption">Isolated Environment</div>
+  </div>
+</body>
+</html>
