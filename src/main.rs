@@ -429,6 +429,7 @@ fn print_help() {
     println!("  {WHITE}/sandbox{RESET}         — открыть НАСТОЯЩУЮ песочницу (Windows Sandbox, без сети)");
     println!("  {WHITE}/spin{RESET}            — 3D крутящийся ASCII-логотип V/ (как donut.c)");
     println!("  {WHITE}/jarvis{RESET}          — запустить голосового/командного ассистента JARVIS");
+    println!("  {WHITE}/voice{RESET}           — голосовой режим JARVIS с микрофона (Speech + Gemini)");
     println!("  {WHITE}/j <фраза>{RESET}       — выполнить одну команду через JARVIS");
     println!("  {WHITE}/update{RESET}          — проверить и скачать обновление с GitHub Releases");
     println!("  {WHITE}/mount{RESET}           — подключить диск Vymi OS (V:\\)");
@@ -831,6 +832,16 @@ fn main() {
                 "/status" => print_status(&space),
                 "/spin" | "/donut" => {
                     donut_v::play_spin(140, 28, true);
+                }
+                "/voice" => {
+                    let script = r"D:\Остальное\VumiOS\jarvis_voice.ps1";
+                    if Path::new(script).exists() {
+                        let _ = Command::new("powershell")
+                            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script])
+                            .status();
+                    } else {
+                        println!("{ERR}✗ Не найден jarvis_voice.ps1{RESET}");
+                    }
                 }
                 "/jarvis" => {
                     jarvis::interactive_loop(&cwd);
