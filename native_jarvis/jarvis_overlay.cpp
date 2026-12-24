@@ -124,7 +124,39 @@ static DWORD WINAPI QueryThread(LPVOID param) {
         return 0;
     }
 
-    // Fast direct request to Gemini Interactions API (gemini-4-hydrogen)
+    // Capture a fresh 1024px JPEG of the screen (hide overlay momentarily so it doesn't block itself)
+    ShowWindow(g_hwnd, SW_HIDE);
+    Sleep(40);
+    std::wstring shotPath = L"V:\\tmp\\jarvis_screen.jpg";
+    std::wstring capPs =
+        L"Add-Type -AssemblyName System.Windows.Forms,System.Drawing;"
+        L"$b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds;"
+        L"$src=New-Object System.Drawing.Bitmap $b.Width,$b.Height;"
+        L"$g=[System.Drawing.Graphics]::FromImage($src);"
+        L"$g.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size);"
+        L"$tw=1024;$th=[int]($b.Height*($tw/$b.Width));"
+        L"$dst=New-Object System.Drawing.Bitmap $tw,$th;"
+        L"$gd=[System.Drawing.Graphics]::FromImage($dst);"
+        L"$gd.InterpolationMode=[System.Drawing.Drawing2D.InterpolationMode]::HighQualityBilinear;"
+        L"$gd.DrawImage($src,0,0,$tw,$th);"
+        L"$enc=[System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders()|Where-Object{$_.MimeType -eq 'image/jpeg'};"
+        L"$ep=New-Object System.Drawing.Imaging.EncoderParameters(1);"
+        L"$ep.Param[0]=New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality,70L);"
+        L"$dst.Save('" + shotPath + L"',$enc,$ep);"
+        L"$gd.Dispose();$dst.Dispose();$g.Dispose();$src.Dispose()";
+    {
+        STARTUPINFOW csi = {}; csi.cb = sizeof(csi); csi.dwFlags = STARTF_USESHOWWINDOW; csi.wShowWindow = SW_HIDE;
+        PROCESS_INFORMATION cpi = {};
+        std::wstring ccmd = L"powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \"" + capPs + L"\"";
+        if (CreateProcessW(nullptr, ccmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &csi, &cpi)) {
+            WaitForSingleObject(cpi.hProcess, 5000);
+            CloseHandle(cpi.hThread);
+            CloseHandle(cpi.hProcess);
+        }
+    }
+    if (g_visible) { ShowWindow(g_hwnd, SW_SHOW); SetForegroundWindow(g_hwnd); }
+
+    // Fast direct multimodal request (screen JPEG + prompt) to Gemini Interactions API
     std::wstring qEsc = qa->query;
     for (size_t pos = 0; (pos = qEsc.find(L"'", pos)) != std::wstring::npos; pos += 2)
         qEsc.replace(pos, 1, L"''");
@@ -132,7 +164,9 @@ static DWORD WINAPI QueryThread(LPVOID param) {
     std::wstring outFile = L"V:\\tmp\\jarvis_reply.txt";
     std::wstring ps =
         L"$ErrorActionPreference='Stop';"
-        L"$b=@{model='gemini-3-flash-preview';input='Ответь максимально кратко (1 предложение) по-русски: " + qEsc + L"'}|ConvertTo-Json -Compress;"
+        L"$imgB64=[Convert]::ToBase64String([System.IO.File]::ReadAllBytes('" + shotPath + L"'));"
+        L"$in=@(@{type='image';mime_type='image/jpeg';data=$imgB64},@{type='text';text='Ты JARVIS, видишь текущий экран пользователя. Ответь максимально кратко (1-2 предложения) по-русски: " + qEsc + L"'}) ;"
+        L"$b=@{model='gemini-3-flash-preview';input=$in}|ConvertTo-Json -Compress -Depth 6;"
         L"$resp=Invoke-WebRequest -UseBasicParsing -Uri 'https://generativelanguage.googleapis.com/v1beta/interactions' -Method Post "
         L"-ContentType 'application/json; charset=utf-8' -Headers @{'x-goog-api-key'='" + key + L"'} "
         L"-Body ([System.Text.Encoding]::UTF8.GetBytes($b));"
