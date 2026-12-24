@@ -9,7 +9,7 @@ use crate::theme::{ACCENT2, BOLD, DIM, MUTED, OK, RESET, WARN, WHITE};
 use crate::updater;
 
 const GEMINI_ENDPOINT: &str = "https://generativelanguage.googleapis.com/v1beta/interactions";
-const GEMINI_MODEL: &str = "gemini-4-hydrogen";
+const GEMINI_MODEL: &str = "gemini-3-flash-preview";
 
 fn reply(msg: &str) {
     println!("  {BOLD}{WHITE}JARVIS{RESET}{MUTED}:{RESET} {msg}");
@@ -61,13 +61,12 @@ fn ask_gemini(user_query: &str, key: &str, projects_dir: &Path) -> Option<String
         r#"$ErrorActionPreference='Stop';
 $body = @{{ model = '{model}'; input = '{prompt}' }} | ConvertTo-Json -Compress;
 $resp = Invoke-RestMethod -Uri '{url}' -Method Post -ContentType 'application/json; charset=utf-8' -Headers @{{ 'x-goog-api-key' = '{key}' }} -Body ([System.Text.Encoding]::UTF8.GetBytes($body));
-if ($resp.outputs -and $resp.outputs.Count -gt 0) {{
-  $txt = $resp.outputs[-1].content | ForEach-Object {{ $_.text }} | Out-String;
+$m = $resp.steps | Where-Object {{ $_.type -eq 'model_output' }} | Select-Object -Last 1;
+if ($m) {{
+  $txt = ($m.content | ForEach-Object {{ $_.text }}) -join '';
   Write-Output $txt.Trim();
-}} elseif ($resp.output) {{
-  Write-Output ($resp.output | Out-String).Trim();
 }} else {{
-  Write-Output ($resp | ConvertTo-Json -Compress -Depth 6);
+  Write-Output '';
 }}"#,
         model = GEMINI_MODEL,
         prompt = safe_prompt,
