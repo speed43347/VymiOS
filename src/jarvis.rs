@@ -60,7 +60,10 @@ fn ask_gemini(user_query: &str, key: &str, projects_dir: &Path) -> Option<String
     let ps = format!(
         r#"$ErrorActionPreference='Stop';
 $body = @{{ model = '{model}'; input = '{prompt}' }} | ConvertTo-Json -Compress;
-$resp = Invoke-RestMethod -Uri '{url}' -Method Post -ContentType 'application/json; charset=utf-8' -Headers @{{ 'x-goog-api-key' = '{key}' }} -Body ([System.Text.Encoding]::UTF8.GetBytes($body));
+$wr = Invoke-WebRequest -UseBasicParsing -Uri '{url}' -Method Post -ContentType 'application/json; charset=utf-8' -Headers @{{ 'x-goog-api-key' = '{key}' }} -Body ([System.Text.Encoding]::UTF8.GetBytes($body));
+$sr = New-Object System.IO.StreamReader($wr.RawContentStream, [System.Text.Encoding]::UTF8);
+$resp = $sr.ReadToEnd() | ConvertFrom-Json; $sr.Dispose();
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8;
 $m = $resp.steps | Where-Object {{ $_.type -eq 'model_output' }} | Select-Object -Last 1;
 if ($m) {{
   $txt = ($m.content | ForEach-Object {{ $_.text }}) -join '';

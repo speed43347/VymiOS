@@ -133,12 +133,14 @@ static DWORD WINAPI QueryThread(LPVOID param) {
     std::wstring ps =
         L"$ErrorActionPreference='Stop';"
         L"$b=@{model='gemini-3-flash-preview';input='Ответь максимально кратко (1 предложение) по-русски: " + qEsc + L"'}|ConvertTo-Json -Compress;"
-        L"$r=Invoke-RestMethod -Uri 'https://generativelanguage.googleapis.com/v1beta/interactions' -Method Post "
+        L"$resp=Invoke-WebRequest -UseBasicParsing -Uri 'https://generativelanguage.googleapis.com/v1beta/interactions' -Method Post "
         L"-ContentType 'application/json; charset=utf-8' -Headers @{'x-goog-api-key'='" + key + L"'} "
         L"-Body ([System.Text.Encoding]::UTF8.GetBytes($b));"
+        L"$sr=New-Object System.IO.StreamReader($resp.RawContentStream,[System.Text.Encoding]::UTF8);"
+        L"$r=$sr.ReadToEnd()|ConvertFrom-Json;$sr.Dispose();"
         L"$m=$r.steps|Where-Object{$_.type -eq 'model_output'}|Select-Object -Last 1;"
         L"$t=if($m){($m.content|ForEach-Object{$_.text})-join ''}else{''};"
-        L"[System.IO.File]::WriteAllText('" + outFile + L"',($t|Out-String).Trim(),[System.Text.Encoding]::UTF8)";
+        L"[System.IO.File]::WriteAllText('" + outFile + L"',($t|Out-String).Trim(),(New-Object System.Text.UTF8Encoding($false)))";
 
     STARTUPINFOW si = {}; si.cb = sizeof(si); si.dwFlags = STARTF_USESHOWWINDOW; si.wShowWindow = SW_HIDE;
     PROCESS_INFORMATION pi = {};

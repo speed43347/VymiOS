@@ -53,10 +53,12 @@ function Ask-Gemini([string]$q, [string]$key) {
     $prompt = "Ты голосовой ассистент JARVIS внутри Vymi OS (Windows 11). Ответь кратко по-русски (1 предложение) или если это действие, ответь одной строкой ACTION: open_calc | open_notepad | open_explorer | open_v | open_vscode | open_browser | open_youtube | open_github | open_sandbox | open_welcome | open_setup | screenshot | vol_up | vol_down | vol_mute | media_play | media_next | media_prev | time | status. Запрос: $q"
     $body = @{ model = "gemini-3-flash-preview"; input = $prompt } | ConvertTo-Json -Compress
     try {
-        $resp = Invoke-RestMethod -Uri "https://generativelanguage.googleapis.com/v1beta/interactions" -Method Post `
+        $wr = Invoke-WebRequest -UseBasicParsing -Uri "https://generativelanguage.googleapis.com/v1beta/interactions" -Method Post `
             -ContentType "application/json; charset=utf-8" `
             -Headers @{ "x-goog-api-key" = $key } `
             -Body ([System.Text.Encoding]::UTF8.GetBytes($body))
+        $sr = New-Object System.IO.StreamReader($wr.RawContentStream, [System.Text.Encoding]::UTF8)
+        $resp = $sr.ReadToEnd() | ConvertFrom-Json; $sr.Dispose()
         $m = $resp.steps | Where-Object { $_.type -eq 'model_output' } | Select-Object -Last 1
         if ($m) {
             return (($m.content | ForEach-Object { $_.text }) -join "").Trim()
