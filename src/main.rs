@@ -1,4 +1,5 @@
 mod donut_v;
+mod jarvis;
 mod langs;
 mod theme;
 mod updater;
@@ -427,6 +428,8 @@ fn print_help() {
     println!("  {WHITE}/status{RESET}          — информация о пространстве и диске V:");
     println!("  {WHITE}/sandbox{RESET}         — открыть НАСТОЯЩУЮ песочницу (Windows Sandbox, без сети)");
     println!("  {WHITE}/spin{RESET}            — 3D крутящийся ASCII-логотип V/ (как donut.c)");
+    println!("  {WHITE}/jarvis{RESET}          — запустить голосового/командного ассистента JARVIS");
+    println!("  {WHITE}/j <фраза>{RESET}       — выполнить одну команду через JARVIS");
     println!("  {WHITE}/update{RESET}          — проверить и скачать обновление с GitHub Releases");
     println!("  {WHITE}/mount{RESET}           — подключить диск Vymi OS (V:\\)");
     println!("  {WHITE}/unmount{RESET}         — отключить диск Vymi OS (V:\\)");
@@ -828,6 +831,17 @@ fn main() {
                 "/status" => print_status(&space),
                 "/spin" | "/donut" => {
                     donut_v::play_spin(140, 28, true);
+                }
+                "/jarvis" => {
+                    jarvis::interactive_loop(&cwd);
+                }
+                "/j" => {
+                    let rest = line.trim_start_matches("/j").trim();
+                    if rest.is_empty() {
+                        jarvis::interactive_loop(&cwd);
+                    } else {
+                        jarvis::handle_command(rest, &cwd);
+                    }
                 }
                 "/update" => {
                     updater::check_for_updates();
