@@ -5,12 +5,12 @@
 #include <windows.h>
 #include <windowsx.h>
 #include <shellapi.h>
+#include <commctrl.h>
 #include <objidl.h>
 #include <gdiplus.h>
 #include <dwmapi.h>
 #include <string>
-#include <fstream>
-#include <sstream>
+#include <vector>
 
 #pragma comment(lib, "gdiplus.lib")
 #pragma comment(lib, "dwmapi.lib")
@@ -18,31 +18,53 @@
 #pragma comment(lib, "gdi32.lib")
 #pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "comctl32.lib")
 
 using namespace Gdiplus;
 
-static const int WIN_W = 640;
-static const int WIN_H = 128;
+static const int WIN_W = 660;
+static const int WIN_H = 136;
 static const int HOTKEY_ID = 777;
 static const int EDIT_ID = 101;
-static const int MIC_ID = 102;
+static const UINT WM_REFRESH_UI = WM_APP + 1;
+
+static const Color COL_BG(255, 20, 21, 24);         // #141518
+static const Color COL_INPUT_BG(255, 26, 27, 32);   // #1a1b20
+static const Color COL_BORDER(255, 50, 53, 62);     // #32353e
+static const Color COL_DIV(255, 38, 40, 48);        // #262830
+static const Color COL_MIC(255, 36, 38, 45);        // #24262d
+static const Color COL_MIC_HOV(255, 54, 57, 68);    // #363944
+static const Color COL_MIC_REC(255, 96, 205, 255);  // #60cdff Fluent cyan
+static const Color COL_TEXT(255, 244, 244, 245);    // #f4f4f5
+static const Color COL_MUTED(255, 161, 161, 170);   // #a1a1aa
+static const Color COL_CLOSE_HOV(255, 196, 43, 28); // #c42b1c
+
+static RectF R_MIC(WIN_W - 88.f, 18.f, 36.f, 36.f);
+static RectF R_CLOSE(WIN_W - 44.f, 18.f, 30.f, 36.f);
 
 static HWND g_hwnd = nullptr;
 static HWND g_edit = nullptr;
-static HWND g_micBtn = nullptr;
 static HFONT g_font = nullptr;
-static HFONT g_fontSmall = nullptr;
-static HBRUSH g_bgBrush = nullptr;
+static HBRUSH g_editBrush = nullptr;
 static ULONG_PTR g_gdiToken = 0;
-static std::wstring g_reply = L"Alt+Space — вызвать · Esc — скрыть · Enter — выполнить";
+static std::wstring g_reply = L"Alt+Space — вызвать  ·  Esc — скрыть  ·  Enter — спросить";
 static bool g_busy = false;
+static bool g_listening = false;
 static bool g_visible = true;
+static int g_hover = 0; // 0=none, 1=mic, 2=close
+
+static std::wstring GetTempDir() {
+    if (GetFileAttributesW(L"V:\\tmp") != INVALID_FILE_ATTRIBUTES) return L"V:\\tmp";
+    wchar_t buf[MAX_PATH] = {};
+    GetTempPathW(MAX_PATH, buf);
+    std::wstring d(buf);
+    if (!d.empty() && d.back() == L'\\') d.pop_back();
+    return d;
+}
 
 static std::wstring ReadKey() {
     wchar_t envBuf[512] = {};
-    if (GetEnvironmentVariableW(L"GEMINI_API_KEY", envBuf, 512) > 0) {
-        return envBuf;
-    }
+    if (GetEnvironmentVariableW(L"GEMINI_API_KEY", envBuf, 512) > 0) return envBuf;
     const wchar_t* paths[] = {
         L"V:\\home\\.gemini_key",
         L"D:\\Остальное\\VumiOS\\vumi_space\\home\\.gemini_key"
@@ -51,11 +73,11 @@ static std::wstring ReadKey() {
         HANDLE h = CreateFileW(p, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
         if (h == INVALID_HANDLE_VALUE) continue;
         char buf[512] = {};
-        DWORD read = 0;
-        ReadFile(h, buf, 511, &read, nullptr);
+        DWORD rd = 0;
+        ReadFile(h, buf, 511, &rd, nullptr);
         CloseHandle(h);
-        if (read > 0) {
-            std::string s(buf, read);
+        if (rd > 0) {
+            std::string s(buf, rd);
             while (!s.empty() && (s.back() == '\r' || s.back() == '\n' || s.back() == ' ')) s.pop_back();
             int len = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, nullptr, 0);
             if (len > 1) {
@@ -68,47 +90,81 @@ static std::wstring ReadKey() {
     return L"";
 }
 
+static std::wstring ReadUtf8File(const std::wstring& path) {
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return L"";
+    char buf[4096] = {};
+    DWORD rd = 0;
+    ReadFile(h, buf, 4095, &rd, nullptr);
+    CloseHandle(h);
+    if (rd == 0) return L"";
+    int len = MultiByteToWideChar(CP_UTF8, 0, buf, (int)rd, nullptr, 0);
+    if (len <= 0) return L"";
+    std::wstring w(len, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, buf, (int)rd, w.data(), len);
+    while (!w.empty() && (w.back() == L'\r' || w.back() == L'\n' || w.back() == L' ')) w.pop_back();
+    return w;
+}
+
+static void RefreshUI() {
+    if (g_hwnd) PostMessageW(g_hwnd, WM_REFRESH_UI, 0, 0);
+}
+
 static bool TryFastLocal(const std::wstring& raw) {
     std::wstring low = raw;
     for (auto& ch : low) ch = (wchar_t)towlower(ch);
 
     if (low.find(L"калькулятор") != std::wstring::npos || low == L"calc") {
         ShellExecuteW(nullptr, L"open", L"calc.exe", nullptr, nullptr, SW_SHOWNORMAL);
-        g_reply = L"✓ Открыт калькулятор (0 мс)";
+        g_reply = L"Открыт калькулятор";
         return true;
     }
     if (low.find(L"блокнот") != std::wstring::npos || low == L"notepad") {
         ShellExecuteW(nullptr, L"open", L"notepad.exe", nullptr, nullptr, SW_SHOWNORMAL);
-        g_reply = L"✓ Открыт блокнот (0 мс)";
+        g_reply = L"Открыт блокнот";
         return true;
     }
     if (low.find(L"песочниц") != std::wstring::npos || low.find(L"sandbox") != std::wstring::npos) {
         ShellExecuteW(nullptr, L"open", L"C:\\Windows\\System32\\WindowsSandbox.exe",
             L"\"D:\\Остальное\\VumiOS\\VymiOS_Sandbox.wsb\"", nullptr, SW_SHOWNORMAL);
-        g_reply = L"✓ Запущена песочница Vymi Sandbox";
+        g_reply = L"Запущена Vymi Sandbox";
         return true;
     }
     if (low.find(L"диск v") != std::wstring::npos || low == L"v:") {
         ShellExecuteW(nullptr, L"open", L"explorer.exe", L"V:\\", nullptr, SW_SHOWNORMAL);
-        g_reply = L"✓ Открыт диск V:\\";
+        g_reply = L"Открыт диск V:\\";
         return true;
     }
     if (low.find(L"welcome") != std::wstring::npos) {
         ShellExecuteW(nullptr, L"open", L"D:\\Остальное\\VumiOS\\VymiWelcome.exe", nullptr, nullptr, SW_SHOWNORMAL);
-        g_reply = L"✓ Открыт Vymi Welcome";
+        g_reply = L"Открыт Vymi Welcome";
         return true;
     }
     if (low.find(L"setup") != std::wstring::npos || low.find(L"настройк") != std::wstring::npos) {
         ShellExecuteW(nullptr, L"open", L"D:\\Остальное\\VumiOS\\VymiSetup.exe", nullptr, nullptr, SW_SHOWNORMAL);
-        g_reply = L"✓ Открыт Vymi Setup";
+        g_reply = L"Открыт Vymi Setup";
         return true;
     }
     if (low.find(L"vs code") != std::wstring::npos || low.find(L"vscode") != std::wstring::npos) {
         ShellExecuteW(nullptr, L"open", L"code", L"V:\\projects", nullptr, SW_SHOWNORMAL);
-        g_reply = L"✓ Открыт VS Code (V:\\projects)";
+        g_reply = L"Открыт VS Code (V:\\projects)";
         return true;
     }
     return false;
+}
+
+static bool RunPS(const std::wstring& ps, DWORD timeoutMs) {
+    STARTUPINFOW si = {}; si.cb = sizeof(si); si.dwFlags = STARTF_USESHOWWINDOW; si.wShowWindow = SW_HIDE;
+    PROCESS_INFORMATION pi = {};
+    std::wstring cmd = L"powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \"" + ps + L"\"";
+    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi))
+        return false;
+    WaitForSingleObject(pi.hProcess, timeoutMs);
+    DWORD code = 1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return code == 0;
 }
 
 struct QueryArgs { std::wstring query; };
@@ -119,15 +175,18 @@ static DWORD WINAPI QueryThread(LPVOID param) {
     if (key.empty()) {
         g_reply = L"Нет API-ключа (V:\\home\\.gemini_key)";
         g_busy = false;
-        InvalidateRect(g_hwnd, nullptr, FALSE);
+        RefreshUI();
         delete qa;
         return 0;
     }
 
-    // Capture a fresh 1024px JPEG of the screen (hide overlay momentarily so it doesn't block itself)
+    std::wstring tmp = GetTempDir();
+    std::wstring shotPath = tmp + L"\\jarvis_screen.jpg";
+    std::wstring outFile = tmp + L"\\jarvis_reply.txt";
+
+    // Briefly hide overlay to capture clean desktop frame
     ShowWindow(g_hwnd, SW_HIDE);
-    Sleep(40);
-    std::wstring shotPath = L"V:\\tmp\\jarvis_screen.jpg";
+    Sleep(45);
     std::wstring capPs =
         L"Add-Type -AssemblyName System.Windows.Forms,System.Drawing;"
         L"$b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds;"
@@ -144,24 +203,13 @@ static DWORD WINAPI QueryThread(LPVOID param) {
         L"$ep.Param[0]=New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality,70L);"
         L"$dst.Save('" + shotPath + L"',$enc,$ep);"
         L"$gd.Dispose();$dst.Dispose();$g.Dispose();$src.Dispose()";
-    {
-        STARTUPINFOW csi = {}; csi.cb = sizeof(csi); csi.dwFlags = STARTF_USESHOWWINDOW; csi.wShowWindow = SW_HIDE;
-        PROCESS_INFORMATION cpi = {};
-        std::wstring ccmd = L"powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \"" + capPs + L"\"";
-        if (CreateProcessW(nullptr, ccmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &csi, &cpi)) {
-            WaitForSingleObject(cpi.hProcess, 5000);
-            CloseHandle(cpi.hThread);
-            CloseHandle(cpi.hProcess);
-        }
-    }
+    RunPS(capPs, 5000);
     if (g_visible) { ShowWindow(g_hwnd, SW_SHOW); SetForegroundWindow(g_hwnd); }
 
-    // Fast direct multimodal request (screen JPEG + prompt) to Gemini Interactions API
     std::wstring qEsc = qa->query;
     for (size_t pos = 0; (pos = qEsc.find(L"'", pos)) != std::wstring::npos; pos += 2)
         qEsc.replace(pos, 1, L"''");
 
-    std::wstring outFile = L"V:\\tmp\\jarvis_reply.txt";
     std::wstring ps =
         L"$ErrorActionPreference='Stop';"
         L"$imgB64=[Convert]::ToBase64String([System.IO.File]::ReadAllBytes('" + shotPath + L"'));"
@@ -176,40 +224,50 @@ static DWORD WINAPI QueryThread(LPVOID param) {
         L"$t=if($m){($m.content|ForEach-Object{$_.text})-join ''}else{''};"
         L"[System.IO.File]::WriteAllText('" + outFile + L"',($t|Out-String).Trim(),(New-Object System.Text.UTF8Encoding($false)))";
 
-    STARTUPINFOW si = {}; si.cb = sizeof(si); si.dwFlags = STARTF_USESHOWWINDOW; si.wShowWindow = SW_HIDE;
-    PROCESS_INFORMATION pi = {};
-    std::wstring cmd = L"powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \"" + ps + L"\"";
-    if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
-        WaitForSingleObject(pi.hProcess, 15000);
-        DWORD code = 1;
-        GetExitCodeProcess(pi.hProcess, &code);
-        CloseHandle(pi.hThread);
-        CloseHandle(pi.hProcess);
-
-        if (code == 0) {
-            HANDLE h = CreateFileW(outFile.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
-            if (h != INVALID_HANDLE_VALUE) {
-                char buf[2048] = {};
-                DWORD rd = 0;
-                ReadFile(h, buf, 2047, &rd, nullptr);
-                CloseHandle(h);
-                int len = MultiByteToWideChar(CP_UTF8, 0, buf, (int)rd, nullptr, 0);
-                if (len > 0) {
-                    std::wstring w(len, L'\0');
-                    MultiByteToWideChar(CP_UTF8, 0, buf, (int)rd, w.data(), len);
-                    g_reply = w;
-                }
-            }
-        } else {
-            g_reply = L"Ошибка запроса к Gemini API (проверь ключ/сеть/регион).";
-        }
+    if (RunPS(ps, 18000)) {
+        std::wstring ans = ReadUtf8File(outFile);
+        g_reply = ans.empty() ? L"Пустой ответ от Gemini." : ans;
     } else {
-        g_reply = L"Не удалось запустить запрос.";
+        g_reply = L"Ошибка запроса к Gemini API (проверь ключ или сеть).";
     }
 
     g_busy = false;
-    InvalidateRect(g_hwnd, nullptr, FALSE);
+    RefreshUI();
     delete qa;
+    return 0;
+}
+
+static DWORD WINAPI MicThread(LPVOID) {
+    std::wstring outFile = GetTempDir() + L"\\jarvis_mic.txt";
+    std::wstring ps =
+        L"Add-Type -AssemblyName System.Speech;"
+        L"$rec=New-Object System.Speech.Recognition.SpeechRecognitionEngine;"
+        L"$rec.LoadGrammar((New-Object System.Speech.Recognition.DictationGrammar));"
+        L"$rec.SetInputToDefaultAudioDevice();"
+        L"$r=$rec.Recognize([TimeSpan]::FromSeconds(7));"
+        L"$t=if($r){$r.Text}else{''};"
+        L"[System.IO.File]::WriteAllText('" + outFile + L"',$t,(New-Object System.Text.UTF8Encoding($false)));"
+        L"$rec.Dispose()";
+
+    RunPS(ps, 12000);
+    g_listening = false;
+    std::wstring recognized = ReadUtf8File(outFile);
+    if (recognized.empty()) {
+        g_reply = L"Не расслышал — проверь микрофон и попробуй снова.";
+        g_busy = false;
+        RefreshUI();
+        return 0;
+    }
+
+    if (TryFastLocal(recognized)) {
+        g_busy = false;
+        RefreshUI();
+        return 0;
+    }
+
+    g_reply = L"«" + recognized + L"» — анализ экрана...";
+    RefreshUI();
+    CreateThread(nullptr, 0, QueryThread, new QueryArgs{ recognized }, 0, nullptr);
     return 0;
 }
 
@@ -222,149 +280,166 @@ static void SubmitQuery() {
     SetWindowTextW(g_edit, L"");
 
     if (TryFastLocal(q)) {
-        InvalidateRect(g_hwnd, nullptr, FALSE);
+        RefreshUI();
         return;
     }
-
     g_busy = true;
-    g_reply = L"JARVIS думает...";
-    InvalidateRect(g_hwnd, nullptr, FALSE);
+    g_reply = L"Анализирую экран и думаю...";
+    RefreshUI();
     CreateThread(nullptr, 0, QueryThread, new QueryArgs{ q }, 0, nullptr);
-}
-
-static void ToggleOverlay() {
-    g_visible = !g_visible;
-    ShowWindow(g_hwnd, g_visible ? SW_SHOW : SW_HIDE);
-    if (g_visible) {
-        SetForegroundWindow(g_hwnd);
-        SetFocus(g_edit);
-    }
-}
-
-static DWORD WINAPI MicThread(LPVOID) {
-    std::wstring outFile = L"V:\\tmp\\jarvis_mic.txt";
-    std::wstring ps =
-        L"Add-Type -AssemblyName System.Speech;"
-        L"$rec = New-Object System.Speech.Recognition.SpeechRecognitionEngine;"
-        L"$rec.LoadGrammar((New-Object System.Speech.Recognition.DictationGrammar));"
-        L"$rec.SetInputToDefaultAudioDevice();"
-        L"$r = $rec.Recognize([TimeSpan]::FromSeconds(7));"
-        L"$t = if ($r) { $r.Text } else { '' };"
-        L"[System.IO.File]::WriteAllText('" + outFile + L"', $t, [System.Text.Encoding]::UTF8);"
-        L"$rec.Dispose()";
-
-    STARTUPINFOW si = {}; si.cb = sizeof(si); si.dwFlags = STARTF_USESHOWWINDOW; si.wShowWindow = SW_HIDE;
-    PROCESS_INFORMATION pi = {};
-    std::wstring cmd = L"powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \"" + ps + L"\"";
-    std::wstring recognized;
-    if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
-        WaitForSingleObject(pi.hProcess, 12000);
-        CloseHandle(pi.hThread);
-        CloseHandle(pi.hProcess);
-        HANDLE h = CreateFileW(outFile.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
-        if (h != INVALID_HANDLE_VALUE) {
-            char buf[1024] = {};
-            DWORD rd = 0;
-            ReadFile(h, buf, 1023, &rd, nullptr);
-            CloseHandle(h);
-            int len = MultiByteToWideChar(CP_UTF8, 0, buf, (int)rd, nullptr, 0);
-            if (len > 0) {
-                std::wstring w(len, L'\0');
-                MultiByteToWideChar(CP_UTF8, 0, buf, (int)rd, w.data(), len);
-                while (!w.empty() && (w.back() == L'\r' || w.back() == L'\n' || w.back() == L' ')) w.pop_back();
-                recognized = w;
-            }
-        }
-    }
-
-    if (recognized.empty()) {
-        g_reply = L"Не расслышал — проверь микрофон и попробуй ещё раз.";
-        g_busy = false;
-        InvalidateRect(g_hwnd, nullptr, FALSE);
-        return 0;
-    }
-
-    SetWindowTextW(g_edit, recognized.c_str());
-    if (TryFastLocal(recognized)) {
-        SetWindowTextW(g_edit, L"");
-        g_busy = false;
-        InvalidateRect(g_hwnd, nullptr, FALSE);
-        return 0;
-    }
-
-    g_reply = L"Голос: «" + recognized + L"» — отправка в Gemini...";
-    InvalidateRect(g_hwnd, nullptr, FALSE);
-    CreateThread(nullptr, 0, QueryThread, new QueryArgs{ recognized }, 0, nullptr);
-    SetWindowTextW(g_edit, L"");
-    return 0;
 }
 
 static void StartMic() {
     if (g_busy) return;
     g_busy = true;
-    g_reply = L"🎤 Слушаю микрофон (до 7 сек)...";
-    InvalidateRect(g_hwnd, nullptr, FALSE);
+    g_listening = true;
+    g_reply = L"Слушаю микрофон (до 7 сек)...";
+    RefreshUI();
     CreateThread(nullptr, 0, MicThread, nullptr, 0, nullptr);
+}
+
+static void ToggleOverlay() {
+    g_visible = !g_visible;
+    ShowWindow(g_hwnd, g_visible ? SW_SHOW : SW_HIDE);
+    if (g_visible) { SetForegroundWindow(g_hwnd); SetFocus(g_edit); }
+}
+
+static void AddRoundRect(GraphicsPath& path, RectF r, float radius) {
+    float d = radius * 2.0f;
+    path.AddArc(r.X, r.Y, d, d, 180, 90);
+    path.AddArc(r.X + r.Width - d, r.Y, d, d, 270, 90);
+    path.AddArc(r.X + r.Width - d, r.Y + r.Height - d, d, d, 0, 90);
+    path.AddArc(r.X, r.Y + r.Height - d, d, d, 90, 90);
+    path.CloseFigure();
+}
+
+static void FillRoundRect(Graphics& g, RectF r, float radius, Color c) {
+    GraphicsPath p; AddRoundRect(p, r, radius);
+    SolidBrush b(c); g.FillPath(&b, &p);
+}
+
+static void StrokeRoundRect(Graphics& g, RectF r, float radius, Color c, float w = 1.f) {
+    GraphicsPath p; AddRoundRect(p, r, radius);
+    Pen pen(c, w); g.DrawPath(&pen, &p);
+}
+
+static bool Hit(RectF r, POINT pt) {
+    return pt.x >= r.X && pt.x <= r.X + r.Width && pt.y >= r.Y && pt.y <= r.Y + r.Height;
 }
 
 static LRESULT CALLBACK EditProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR) {
     if (msg == WM_KEYDOWN) {
-        if (wp == VK_RETURN) {
-            SubmitQuery();
-            return 0;
-        }
-        if (wp == VK_ESCAPE) {
-            ToggleOverlay();
-            return 0;
-        }
+        if (wp == VK_RETURN) { SubmitQuery(); return 0; }
+        if (wp == VK_ESCAPE) { ToggleOverlay(); return 0; }
     }
     return DefSubclassProc(hwnd, msg, wp, lp);
+}
+
+static void DrawScene(HDC hdc) {
+    HDC memDC = CreateCompatibleDC(hdc);
+    HBITMAP bmp = CreateCompatibleBitmap(hdc, WIN_W, WIN_H);
+    HGDIOBJ old = SelectObject(memDC, bmp);
+
+    Graphics g(memDC);
+    g.SetSmoothingMode(SmoothingModeAntiAlias);
+    g.SetTextRenderingHint(TextRenderingHintClearTypeGridFit);
+
+    SolidBrush bg(COL_BG);
+    g.FillRectangle(&bg, 0, 0, WIN_W, WIN_H);
+
+    // Subtle input pill backdrop
+    FillRoundRect(g, RectF(16.f, 16.f, WIN_W - 114.f, 40.f), 10.f, COL_INPUT_BG);
+    StrokeRoundRect(g, RectF(16.f, 16.f, WIN_W - 114.f, 40.f), 10.f, COL_BORDER, 1.f);
+
+    // Minimal "V/" badge on left inside input pill
+    FontFamily ff(L"Segoe UI");
+    Font fBadge(&ff, 11.f, FontStyleBold, UnitPoint);
+    SolidBrush brWhite(COL_TEXT);
+    StringFormat sfC; sfC.SetAlignment(StringAlignmentCenter); sfC.SetLineAlignment(StringAlignmentCenter);
+    g.DrawString(L"V/", -1, &fBadge, RectF(22.f, 16.f, 28.f, 40.f), &sfC, &brWhite);
+
+    // Modern rounded custom microphone button (Fluent MDL2 glyph \xE720)
+    Color micBg = g_listening ? COL_MIC_REC : ((g_hover == 1) ? COL_MIC_HOV : COL_MIC);
+    FillRoundRect(g, R_MIC, 10.f, micBg);
+    StrokeRoundRect(g, R_MIC, 10.f, g_listening ? COL_MIC_REC : COL_BORDER, 1.f);
+    FontFamily ffIco(L"Segoe MDL2 Assets");
+    Font fIco(&ffIco, 12.f, FontStyleRegular, UnitPoint);
+    SolidBrush brMic(g_listening ? Color(255, 10, 14, 18) : COL_TEXT);
+    g.DrawString(L"\xE720", -1, &fIco, R_MIC, &sfC, &brMic);
+
+    // Sleek minimal close button
+    if (g_hover == 2) FillRoundRect(g, R_CLOSE, 8.f, COL_CLOSE_HOV);
+    Font fClose(&ff, 10.f, FontStyleRegular, UnitPoint);
+    SolidBrush brClose(g_hover == 2 ? COL_TEXT : COL_MUTED);
+    g.DrawString(L"✕", -1, &fClose, R_CLOSE, &sfC, &brClose);
+
+    // Hairline divider
+    Pen div(COL_DIV, 1.f);
+    g.DrawLine(&div, 18, 70, WIN_W - 18, 70);
+
+    // Reply text
+    Font fReply(&ff, 9.75f, FontStyleRegular, UnitPoint);
+    SolidBrush brMuted(g_busy ? COL_TEXT : COL_MUTED);
+    RectF rText(20.f, 80.f, WIN_W - 40.f, WIN_H - 92.f);
+    g.DrawString(g_reply.c_str(), -1, &fReply, rText, nullptr, &brMuted);
+
+    // Hairline outer frame
+    Pen bdr(COL_BORDER, 1.f);
+    g.DrawRectangle(&bdr, 0, 0, WIN_W - 1, WIN_H - 1);
+
+    BitBlt(hdc, 0, 0, WIN_W, WIN_H, memDC, 0, 0, SRCCOPY);
+    SelectObject(memDC, old);
+    DeleteObject(bmp);
+    DeleteDC(memDC);
 }
 
 static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_CREATE: {
-        g_bgBrush = CreateSolidBrush(RGB(18, 19, 22));
-        g_font = CreateFontW(-20, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-            OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
-        g_fontSmall = CreateFontW(-13, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+        g_editBrush = CreateSolidBrush(RGB(26, 27, 32));
+        g_font = CreateFontW(-17, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
             OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
         g_edit = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
-            24, 22, WIN_W - 104, 34, hwnd, (HMENU)(INT_PTR)EDIT_ID, nullptr, nullptr);
+            56, 24, WIN_W - 166, 26, hwnd, (HMENU)(INT_PTR)EDIT_ID, nullptr, nullptr);
         SendMessageW(g_edit, WM_SETFONT, (WPARAM)g_font, TRUE);
-        SendMessageW(g_edit, 0x1501 /*EM_SETCUEBANNER*/, TRUE, (LPARAM)L"Спроси JARVIS или нажми 🎤...");
+        SendMessageW(g_edit, 0x1501, TRUE, (LPARAM)L"Спроси JARVIS (видит экран)...");
         SetWindowSubclass(g_edit, EditProc, 1, 0);
-        g_micBtn = CreateWindowExW(0, L"BUTTON", L"🎤", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-            WIN_W - 68, 20, 44, 36, hwnd, (HMENU)(INT_PTR)MIC_ID, nullptr, nullptr);
-        SendMessageW(g_micBtn, WM_SETFONT, (WPARAM)g_font, TRUE);
         return 0;
     }
-    case WM_COMMAND:
-        if (LOWORD(wp) == MIC_ID) StartMic();
-        return 0;
     case WM_CTLCOLOREDIT: {
         HDC hdc = (HDC)wp;
         SetTextColor(hdc, RGB(244, 244, 245));
-        SetBkColor(hdc, RGB(18, 19, 22));
-        return (LRESULT)g_bgBrush;
+        SetBkColor(hdc, RGB(26, 27, 32));
+        return (LRESULT)g_editBrush;
     }
+    case WM_REFRESH_UI:
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return 0;
+    case WM_ERASEBKGND:
+        return 1;
     case WM_PAINT: {
         PAINTSTRUCT ps;
         HDC hdc = BeginPaint(hwnd, &ps);
-        Graphics g(hdc);
-        SolidBrush bg(Color(255, 18, 19, 22));
-        g.FillRectangle(&bg, 0, 0, WIN_W, WIN_H);
-        Pen div(Color(255, 42, 44, 52), 1.f);
-        g.DrawLine(&div, 20, 68, WIN_W - 20, 68);
-        Pen bdr(Color(255, 72, 76, 88), 1.f);
-        g.DrawRectangle(&bdr, 0, 0, WIN_W - 1, WIN_H - 1);
-
-        SetBkMode(hdc, TRANSPARENT);
-        SelectObject(hdc, g_fontSmall);
-        SetTextColor(hdc, RGB(161, 161, 170));
-        RECT rc = { 24, 78, WIN_W - 24, WIN_H - 12 };
-        DrawTextW(hdc, g_reply.c_str(), -1, &rc, DT_LEFT | DT_WORDBREAK | DT_END_ELLIPSIS);
+        DrawScene(hdc);
         EndPaint(hwnd, &ps);
+        return 0;
+    }
+    case WM_MOUSEMOVE: {
+        POINT pt = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+        int h = Hit(R_MIC, pt) ? 1 : (Hit(R_CLOSE, pt) ? 2 : 0);
+        if (h != g_hover) {
+            g_hover = h;
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        SetCursor(LoadCursorW(nullptr, h != 0 ? IDC_HAND : IDC_ARROW));
+        return 0;
+    }
+    case WM_LBUTTONDOWN: {
+        POINT pt = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+        if (Hit(R_MIC, pt)) { StartMic(); return 0; }
+        if (Hit(R_CLOSE, pt)) { DestroyWindow(hwnd); return 0; }
+        ReleaseCapture();
+        SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, 0);
         return 0;
     }
     case WM_HOTKEY:
@@ -372,9 +447,8 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_DESTROY:
         UnregisterHotKey(hwnd, HOTKEY_ID);
-        if (g_bgBrush) DeleteObject(g_bgBrush);
+        if (g_editBrush) DeleteObject(g_editBrush);
         if (g_font) DeleteObject(g_font);
-        if (g_fontSmall) DeleteObject(g_fontSmall);
         PostQuitMessage(0);
         return 0;
     }
@@ -396,19 +470,17 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
     RegisterClassExW(&wc);
 
     int sx = (GetSystemMetrics(SM_CXSCREEN) - WIN_W) / 2;
-    int sy = 120;
-
     g_hwnd = CreateWindowExW(
         WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
         wc.lpszClassName, L"JARVIS Overlay",
         WS_POPUP | WS_VISIBLE,
-        sx, sy, WIN_W, WIN_H,
+        sx, 110, WIN_W, WIN_H,
         nullptr, nullptr, hInst, nullptr
     );
 
     BOOL dark = TRUE;
     DwmSetWindowAttribute(g_hwnd, 20, &dark, sizeof(dark));
-    DWORD corner = 2; // DWMWCP_ROUND
+    DWORD corner = 2;
     DwmSetWindowAttribute(g_hwnd, 33, &corner, sizeof(corner));
 
     RegisterHotKey(g_hwnd, HOTKEY_ID, MOD_ALT, VK_SPACE);
