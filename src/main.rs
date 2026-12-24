@@ -403,6 +403,26 @@ fn first_run_wizard(space: &mut VumiSpace) {
             }
         }
     }
+
+    println!("\n  {MUTED}Опционально: Gemini API ключ для нейросети JARVIS (Enter — пропустить){RESET}");
+    print!("  {ACCENT}API-ключ ❯{RESET} ");
+    let _ = io::stdout().flush();
+    let api_key = read_line();
+    if !api_key.is_empty() {
+        let key_path = if Path::new(r"V:\home").exists() {
+            PathBuf::from(r"V:\home\.gemini_key")
+        } else {
+            space.home.join(".gemini_key")
+        };
+        if let Some(parent) = key_path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        match fs::write(&key_path, api_key) {
+            Ok(_) => println!("  {OK}✓ Ключ сохранён локально: {}{RESET}", key_path.display()),
+            Err(e) => println!("  {ERR}✗ Не удалось сохранить ключ: {e}{RESET}"),
+        }
+    }
+
     println!("\n  {MUTED}Нажмите Enter, чтобы открыть Vymi OS...{RESET}");
     let _ = read_line();
 }
